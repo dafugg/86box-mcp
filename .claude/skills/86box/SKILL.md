@@ -46,7 +46,7 @@ the cases above, and say why.
 
 - **Text modes:** `screen_text` (exact, cheap; CP437 on PC/AT, Shift JIS on PC-98), `wait_for_text(text, timeout_ms)`.
 - **Graphics:** `screenshot`. Compare frames rather than guessing from one.
-- **Keyboard:** `type_text("dir\n")` (uses 86Box's layout-aware `type`, US on PC/AT and JIS on PC-98),
+- **Keyboard:** `type_text("dir\n")` (on the guest's layout: US on PC/AT, JIS on PC-98),
   `press_keys(["ctrl", "alt", "del"])`, or `act(hold_keys, ms)` to hold keys for an exact time and
   get the frame at the end: one turn of a real-time game.
 - **Mouse:** relative (`mouse(dx, dy)`); `mouse(left=True, release=False)` keeps the button down

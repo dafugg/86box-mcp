@@ -1073,8 +1073,10 @@ def together(actions: list[dict], hold_ms: int = 60, gap_ms: int = 60) -> str:
             seq = [("keys", K.parse_combo(c)) for c in a["keys"]]
         elif kind == "text":
             seq = []
+            st = _vms.get(name)
+            pc98 = bool(st and st.vm and st.vm.running() and st.vm.auto.is_pc98())
             for ch in a["text"]:
-                code, shifted = K.char_keys(ch)
+                code, shifted = K.char_keys(ch, pc98)
                 seq.append(("keys", ([K.scancode("shift")] if shifted else []) + [code]))
         elif kind == "pointer":
             seq = [("pointer", [int(n) for n in a["pointer"][:2]])]
@@ -1141,59 +1143,40 @@ def together(actions: list[dict], hold_ms: int = 60, gap_ms: int = 60) -> str:
             f"now t={max(end.values())}ms on all {len(states)} VMs of the group")
 
 
-def _type_keys(v: VM, text: str, ms_per_key: int) -> None:
-    shift = K.scancode("shift")
-    for ch in text:
-        code, shifted = K.char_keys(ch)
-        if shifted:
-            v.auto.keys(True, [shift])
-        v.auto.keys(True, [code])
-        _advance(ms_per_key // 2)
-        v.auto.keys(False, [code])
-        if shifted:
-            v.auto.keys(False, [shift])
-        _advance(ms_per_key - ms_per_key // 2)
-
-
 def _type(text: str, ms_per_key: int | None = None) -> dict:
+    """Type text with `key` requests, on the guest's layout (US on PC/AT, JIS on PC-98)."""
     v = vm()
     if not text:
         return v.auto.status()
+    pc98 = v.auto.is_pc98()
+    presses = [K.char_keys(ch, pc98) for ch in text]   # an untypable character fails before any key
     states = [(n, st) for n, st in _group_states(_group_of(_current)) if st.held]
     lockstep = (len(states) > 1 or _has_serial(_current)) and any(n == _current for n, _ in states)
-    if getattr(v.auto, "has_type", True):
-        try:
-            if ms_per_key is None and not lockstep:
-                reply = v.auto.type_text(text)
-                v.auto.has_type = True
-                return reply
-            reply = None
-            for ch in text:
-                reply = v.auto.type_text(ch)
-                v.auto.has_type = True
-                if reply.get("stopped"):
-                    return reply
-                if ms_per_key:
-                    _advance(ms_per_key)
-                elif lockstep:
-                    _align(states)
-                    _pump_serial(states)
-            return reply or v.auto.status()
-        except AutomationError as e:
-            if "unknown command" not in str(e):
-                raise
-            v.auto.has_type = False
-    _type_keys(v, text, 50 if ms_per_key is None else ms_per_key)
-    return v.auto.status()
+    shift = K.scancode("shift")
+    reply = None
+    for code, shifted in presses:
+        down = ([shift] if shifted else []) + [code]
+        v.auto.keys(True, down)
+        if ms_per_key:
+            _advance(ms_per_key // 2)
+        reply = v.auto.keys(False, list(reversed(down)))
+        if reply.get("stopped"):
+            return reply
+        if ms_per_key:
+            _advance(ms_per_key - ms_per_key // 2)
+        elif lockstep:
+            _align(states)
+            _pump_serial(states)
+    return reply or v.auto.status()
 
 
 @tool()
 def type_text(text: str, ms_per_key: int | None = None) -> str:
     """Type text on the emulated keyboard using the guest's layout (US on PC/AT, JIS on PC-98).
 
-    Supports printable ASCII plus \\n (Enter), \\t (Tab), \\b (Backspace) and \\x1b (Esc). By default
-    uses 86Box's native `type` command (2 ms per key event, Caps Lock aware on AT machines; falls back
-    to per-key scancodes on older 86Box builds). Pass ms_per_key to add extra pacing between characters.
+    Supports printable ASCII plus \\n (Enter), \\t (Tab), \\b (Backspace) and \\x1b (Esc). Sends each
+    character as `key` presses (with Shift where the layout needs it; 2 ms of emulated time per key
+    event). Pass ms_per_key to add extra pacing between characters.
     """
     reply = _type(text, ms_per_key)
     return f"typed {len(text)} chars; {_time_note(reply)}"

@@ -91,13 +91,12 @@ Later automation additions (through branch `ccr-59f92220-ol78i0`, commit `85b8df
 | `rdisk load\|eject`, `mo load\|eject` | Mount and eject removable disks (ZIP/JAZ) and magneto-optical disks (`rdisk_insert`/`rdisk_eject`, `mo_insert`/`mo_eject`), including folders/archives with `wp://` and `left_out` |
 | `usb ports\|plug\|unplug` | List USB ports and plug/unplug USB flash drives (`usb_ports`, `usb_plug`, `usb_unplug`), including folders/archives with `wp://` and `left_out` |
 | `fdd load`, `cd load` folders/archives | Mount folders and archives directly as in-memory FAT12 disks (`fdd load`, reporting `left_out`) or virtual ISOs (`cd load`) |
-| `type <text>`, PC-98 `text` & keys | Layout-aware typing (`type_text`, US on PC/AT and JIS on PC-98, Caps Lock aware, with fallback to `key` on older 86Box); PC-98 text plane as Shift JIS (`mode: -1`, `charset: "shift_jis"`) and Japanese 106-key scancodes (`kana`, `ro`, `xfer`, `nfer`, `yen`, `kp_equals`, `kp_comma`) |
+| PC-98 `text` & keys | Layout-aware typing with `key` (`type_text`, US on PC/AT and JIS on PC-98, from `bios_mode` -1); PC-98 text plane as Shift JIS (`mode: -1`, `charset: "shift_jis"`) and Japanese 106-key scancodes (`kana`, `ro`, `xfer`, `nfer`, `yen`, `kp_equals`, `kp_comma`) |
 
-`86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool (`85b8df154`).
+`86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool (`1ab208404`).
 Any later master works too; the build scripts only warn about an older one.
 The server checks for `ff` in `status` before sending `quit soft`, because an
-older 86Box takes any `quit ...` as a hard quit, and `type_text` falls back to
-per-key scancodes on an 86Box without `type`.
+older 86Box takes any `quit ...` as a hard quit.
 
 Build 86Box with `-D AUTOMATION=ON`; it's off by default, so official releases
 don't have the socket. [automation-code-guide.md](automation-code-guide.md)

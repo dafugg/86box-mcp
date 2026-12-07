@@ -1,6 +1,9 @@
-"""PC/AT keyboard: key names and characters to 86Box scancodes.
+"""Keyboard: key names and characters to 86Box scancodes.
 
 86Box takes set-1 make codes; extended (E0-prefixed) keys are 0x100 | code.
+On PC-98 machines the codes are the positions of a Japanese 106-key keyboard,
+which 86Box's PC-98 keyboard translates key for key, so characters sit on
+different keys there (see char_keys).
 """
 
 from __future__ import annotations
@@ -44,6 +47,20 @@ ALIASES = {
 _UNSHIFTED = "1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./"
 _SHIFTED = '!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:"~|ZXCVBNM<>?'
 
+# PC-98 (JIS) layout, as Japanese 106-key positions: character -> (key, shift).
+_PC98_SYMBOLS: dict[str, tuple[str, bool]] = {
+    "-": ("minus", False), "^": ("equals", False), "\\": ("yen", False),
+    "@": ("lbracket", False), "[": ("rbracket", False), ";": ("semicolon", False),
+    ":": ("quote", False), "]": ("backslash", False), ",": ("comma", False),
+    ".": ("period", False), "/": ("slash", False),
+    "!": ("1", True), '"': ("2", True), "#": ("3", True), "$": ("4", True), "%": ("5", True),
+    "&": ("6", True), "'": ("7", True), "(": ("8", True), ")": ("9", True),
+    "=": ("minus", True), "`": ("equals", True), "|": ("yen", True), "~": ("lbracket", True),
+    "{": ("rbracket", True), "+": ("semicolon", True), "*": ("quote", True),
+    "}": ("backslash", True), "<": ("comma", True), ">": ("period", True), "?": ("slash", True),
+    "_": ("ro", True),
+}
+
 
 def scancode(name: str) -> int:
     """Scancode for a key name ("a", "enter", "f1", "up", "0x1c")."""
@@ -56,14 +73,26 @@ def scancode(name: str) -> int:
     return KEYS[key]
 
 
-def char_keys(ch: str) -> tuple[int, bool]:
-    """(scancode, needs_shift) for a printable character, tab or newline."""
+def char_keys(ch: str, pc98: bool = False) -> tuple[int, bool]:
+    """(scancode, needs_shift) for a printable ASCII character, or newline (Enter), tab,
+    backspace or Esc. pc98=True uses the PC-98 (JIS) layout instead of US."""
     if ch == "\n" or ch == "\r":
         return KEYS["enter"], False
     if ch == "\t":
         return KEYS["tab"], False
+    if ch == "\b":
+        return KEYS["backspace"], False
+    if ch == "\x1b":
+        return KEYS["esc"], False
     if ch == " ":
         return KEYS["space"], False
+    if ch.isascii() and ch.isalnum():
+        return KEYS[ch.lower()], ch.isupper()
+    if pc98:
+        if ch in _PC98_SYMBOLS:
+            name, shifted = _PC98_SYMBOLS[ch]
+            return KEYS[name], shifted
+        raise ValueError(f"cannot type character {ch!r}")
     if ch in _UNSHIFTED:
         return scancode(ALIASES.get(ch, ch)), False
     if ch in _SHIFTED:

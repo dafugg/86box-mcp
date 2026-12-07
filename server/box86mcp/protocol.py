@@ -36,24 +36,6 @@ def decode_shift_jis(data: bytes) -> str:
     return bytes(0x20 if b == 0 else b for b in data).decode("cp932", errors="replace")
 
 
-_TYPE_ESCAPES = {
-    "\\": "\\\\",
-    "\n": "\\n",
-    "\r": "\\r",
-    "\t": "\\t",
-    "\b": "\\b",
-    "\x1b": "\\e",
-}
-
-
-def _encode_type_char(ch: str) -> str:
-    if ch in _TYPE_ESCAPES:
-        return _TYPE_ESCAPES[ch]
-    if 0x20 <= ord(ch) <= 0x7E:
-        return ch
-    raise ValueError(f"cannot type character {ch!r}")
-
-
 @dataclass
 class TextScreen:
     mode: int
@@ -280,37 +262,9 @@ class Automation:
         codes = " ".join(f"0x{c:x}" for c in scancodes)
         return self.call(f"key {'down' if down else 'up'} {codes}")
 
-    # Bytes per `type` payload, safely inside 86Box's 4096-byte request line.
-    TYPE_CHUNK_BYTES = 3500
-
-    def type_text(self, text: str) -> dict:
-        """Type text on the guest's keyboard layout (US on PC/AT, JIS on PC-98) via `type <text>`."""
-        if not text:
-            return self.status()
-        tokens = [_encode_type_char(ch) for ch in text]
-        max_chars = max(1, self.chunk_ms // 8) if self.chunk_ms else len(tokens)
-        reply = None
-        i = 0
-        while i < len(tokens):
-            chunk: list[str] = []
-            size = 0
-            while i < len(tokens) and len(chunk) < max_chars:
-                tok = tokens[i]
-                # Leading/trailing spaces become \s (+1 byte), so leave headroom.
-                if chunk and size + len(tok) + 1 > self.TYPE_CHUNK_BYTES:
-                    break
-                chunk.append(tok)
-                size += len(tok)
-                i += 1
-            if chunk[0] == " ":
-                chunk[0] = "\\s"
-            if chunk[-1] == " ":
-                chunk[-1] = "\\s"
-            reply = self.call("type " + "".join(chunk))
-            if reply.get("stopped"):
-                return reply
-        assert reply is not None
-        return reply
+    def is_pc98(self) -> bool:
+        """Whether the machine is a PC-98 (86Box reports bios_mode -1 there)."""
+        return self.status().get("bios_mode") == -1
 
     def mouse(self, dx: int, dy: int, buttons: int) -> dict:
         return self.call(f"mouse {int(dx)} {int(dy)} {int(buttons)}")
