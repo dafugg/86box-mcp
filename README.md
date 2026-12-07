@@ -457,7 +457,7 @@ These work with any guest OS:
 | `hold`, `release`, `wake`, `step(ms, paced)`, `fast_forward` | Freeze time, run in real time (reporting any deferred pause `reasons_back`), wake a guest paused in ACPI sleep, or run exactly *ms* of emulated time (`paced=True` follows `fast_forward` instead of running unpaced); `fast_forward(True)` lets a released machine run as fast as the host allows |
 | `measure_speed(seconds, paced)` | Emulated seconds per wall second: paced (does it keep up with real time?) or unpaced (throughput, to compare 86Box builds, each started with `vm_start(binary=...)`) |
 | `act(hold_keys, ms)` | Hold keys for *ms*, release, return the frame: one game turn |
-| `press_keys`, `type_text` | Keyboard; `type_text` uses 86Box's layout-aware `type` command (US on PC/AT with Caps Lock handling, JIS on PC-98), and `press_keys` includes Japanese 106-key / PC-98 key names |
+| `press_keys`, `type_text` | Keyboard; `type_text` types on the guest's layout with `key` presses (US on PC/AT, JIS on PC-98), and `press_keys` includes Japanese 106-key / PC-98 key names |
 | `mouse`, `mouse_to(x, y)`, `mouse_drag`, `mouse_state` | Relative motion, with buttons (`release=False` keeps them down); put the pointer at a screen position (closing the loop on where it lands, or directly through MOUSEBOX in DOS, [examples/touch](examples/touch)); drag; how a DOS program reads the mouse |
 | `tablet(x, y)` | Touch the screen at a pixel: absolute input, for a VM with 86Box's MicroTouch touchscreen and a touch driver in the guest ([examples/touch](examples/touch)) |
 | `together(actions)` | Input to several VMs at the same emulated instant, different for each if you like |

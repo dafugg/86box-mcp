@@ -1,4 +1,4 @@
-"""Tests for automation socket commands: wake, step paced, type, PC-98 text/keys, rdisk, mo, usb, serial_lines."""
+"""Tests for automation socket commands: wake, step paced, typing, PC-98 text/keys, rdisk, mo, usb, serial_lines."""
 
 from __future__ import annotations
 
@@ -139,71 +139,58 @@ def test_step_paced_and_chunked():
         box.close()
 
 
-def test_type_text_encoding_chunking_and_validation():
+def _key_events(seen: list[str]) -> list[str]:
+    return [s for s in seen if s.startswith("key ")]
+
+
+def test_char_keys_layouts():
+    # US layout on PC/AT.
+    assert K.char_keys(":") == (0x27, True)
+    assert K.char_keys("@") == (0x03, True)
+    assert K.char_keys("\\") == (0x2B, False)
+    assert K.char_keys("A") == (0x1E, True)
+    assert K.char_keys("\b") == (0x0E, False)
+    assert K.char_keys("\x1b") == (0x01, False)
+    # PC-98 (JIS) layout, as Japanese 106-key positions.
+    assert K.char_keys(":", pc98=True) == (0x28, False)
+    assert K.char_keys("@", pc98=True) == (0x1A, False)
+    assert K.char_keys("\\", pc98=True) == (0x7D, False)
+    assert K.char_keys("_", pc98=True) == (0x73, True)
+    assert K.char_keys('"', pc98=True) == (0x03, True)
+    assert K.char_keys("+", pc98=True) == (0x27, True)
+    assert K.char_keys("a", pc98=True) == (0x1E, False)
+    for bad in ("\x00", "日"):
+        for pc98 in (False, True):
+            with pytest.raises(ValueError, match="cannot type"):
+                K.char_keys(bad, pc98)
+
+
+def test_server_type_text_uses_key_with_layout():
     def extra(line, _):
-        if line.startswith("type "):
-            return {"ok": True, "ms": 150, "frames": 7, "held": True}
-        return None
-
-    box, vm = _attach_box(_base_handler(extra))
-    try:
-        vm.auto.type_text("  A:\\DIR\t1\b\x1b\n ")
-        typed = [s for s in box.seen if s.startswith("type ")]
-        assert typed == [r"type \s A:\\DIR\t1\b\e\n\s"]
-
-        vm.auto.type_text("   ")
-        assert box.seen[-1] == r"type \s \s"
-
-        before = len(box.seen)
-        vm.auto.type_text("")
-        assert box.seen[-1] == "status" and len(box.seen) == before + 1
-
-        # Invalid chars fail before sending anything.
-        before = len(box.seen)
-        with pytest.raises(ValueError, match="cannot type"):
-            vm.auto.type_text("ok\x00bad")
-        with pytest.raises(ValueError, match="cannot type"):
-            vm.auto.type_text("日本語")
-        assert len(box.seen) == before
-
-        # Long strings with escapes are chunked safely inside REQ_MAX without splitting escapes.
-        long_text = "\\n" * 2000  # 2000 literal backslashes + 'n' -> 6000 wire bytes
-        before = len(box.seen)
-        vm.auto.type_text(long_text)
-        chunks = [s for s in box.seen[before:] if s.startswith("type ")]
-        assert len(chunks) >= 2
-        assert all(len(c) <= 3510 for c in chunks)
-        assert "".join(c[5:] for c in chunks) == r"\\n" * 2000
-    finally:
-        vm.stop()
-        box.close()
-
-
-def test_server_type_text_fallback_on_older_86box():
-    def extra(line, _):
-        if line.startswith("key "):
+        if line.startswith(("key ", "step ")):
             return {"ok": True, "ms": 110, "frames": 5, "held": True}
-        if line.startswith("step "):
-            return {"ok": True, "ms": 130, "frames": 6, "held": True}
         return None
 
-    box, vm = _attach_box(_base_handler(extra))
-    old_vm, old_held = server._vm, server._held
-    server._vm, server._held = vm, True
-    try:
-        out = server.type_text("Ab")
-        assert "typed 2 chars" in out
-        assert getattr(vm.auto, "has_type") is False
-        assert any(s.startswith("type ") for s in box.seen)
-        assert any(s.startswith("key down ") for s in box.seen)
-        # Second call skips probing `type` once cached.
-        before = len(box.seen)
-        server.type_text("c")
-        assert not any(s.startswith("type ") for s in box.seen[before:])
-    finally:
-        server._vm, server._held = old_vm, old_held
-        vm.stop()
-        box.close()
+    for bios_mode, expected in ((3, ["key down 0x2a 0x27", "key up 0x27 0x2a"]),
+                                (-1, ["key down 0x28", "key up 0x28"])):
+        box, vm = _attach_box(_base_handler(extra, bios_mode=bios_mode))
+        old_vm, old_held = server._vm, server._held
+        server._vm, server._held = vm, True
+        try:
+            out = server.type_text(":")
+            assert "typed 1 chars" in out
+            assert _key_events(box.seen) == expected
+            assert not any(s.startswith("type ") for s in box.seen)
+
+            # An untypable character fails before any key is pressed.
+            before = len(_key_events(box.seen))
+            with pytest.raises(ValueError, match="cannot type"):
+                server.type_text("ok\x00bad")
+            assert len(_key_events(box.seen)) == before
+        finally:
+            server._vm, server._held = old_vm, old_held
+            vm.stop()
+            box.close()
 
 
 def test_pc98_text_wait_text_dos_run_and_keys():
@@ -224,7 +211,7 @@ def test_pc98_text_wait_text_dos_run_and_keys():
                     "attrs": [blank.hex(), blank.hex()]}
         if line.startswith("wait text "):
             return {"ok": True, "ms": 100, "frames": 5, "held": True, "matched": True}
-        if line.startswith(("type ", "step ")):
+        if line.startswith(("key ", "step ")):
             return {"ok": True, "ms": 120, "frames": 6, "held": True}
         return None
 
@@ -244,10 +231,10 @@ def test_pc98_text_wait_text_dos_run_and_keys():
         expected_wire = "テスト".encode("cp932").decode("latin-1")
         assert f"wait text 1000 {expected_wire}" in box.seen
 
-        # dos_run works on PC-98 (bios_mode == -1) and uses native `type`.
+        # dos_run works on PC-98 (bios_mode == -1) and types with `key`.
         out = server.dos_run("DIR", timeout_ms=500, poll_ms=50)
         assert "A:\\>" in out and "[pc98 80x2, cursor row 0 col 4]" in out
-        assert r"type DIR\n" in box.seen
+        assert "key down 0x2a 0x20" in box.seen and "key down 0x1c" in box.seen
 
         # Japanese 106-key / PC-98 scancodes exist in keys.py.
         assert K.scancode("kana") == 0x70
@@ -409,7 +396,7 @@ def test_mcp_stdio_exposes_all_new_tools(tmp_path):
             return {"ok": True, "ms": 125, "frames": 6, "held": True}
         if line == "usb ports":
             return {"ok": True, "ms": 125, "frames": 6, "held": True, "ports": [{"port": "1", "state": "empty"}]}
-        if line == "type hello\\n":
+        if line.startswith("key "):
             return {"ok": True, "ms": 149, "frames": 7, "held": True}
         return None
 
