@@ -14,9 +14,10 @@ guest, so it works from BIOS POST on, under any OS. One server can run several V
 - **Held (the default).** Emulated time advances only inside tool calls that run it: `step(ms)`,
   `act`, `press_keys`, `type_text`, `wait_for_text`, `wait_for_memory`, `dos_run`. Between calls the
   machine is frozen. Think as long as you like, and the same calls give the same result every time.
-  Held steps run as fast as the host allows, often faster than real time. With several VMs, time
-  passing on one held VM passes on every held VM in its group (all of them, by default): see
-  "Multiplayer, or several VMs" below.
+  Held steps run as fast as the host allows unless `step(ms, paced=True)` is passed (which follows
+  `fast_forward`). If the guest enters ACPI sleep, timed commands stop and report it; call `wake`
+  to resume. With several VMs, time passing on one held VM passes on every held VM in its group (all
+  of them, by default): see "Multiplayer, or several VMs" below.
 - **Real time.** `vm_start(held=False)`, or `release` at any point; `hold` goes back.
   `fast_forward(True)` lets a released machine run as fast as the host allows, and
   `fast_forward(False)` returns it to real-time pacing. Use it when
@@ -33,7 +34,7 @@ the cases above, and say why.
   `86box.cfg` as `config`, with a saved CMOS as `nvr`). `dos_create_vm` makes one with DOS on it.
 - `vm_start()` boots. Without `vm_dir` it takes the VM this session last started, then
   `$BOX86_VM_DIR`, then the last VM any session started. `held`, `window` (the 86Box window; on
-  by default on Windows), `debugger`, and `binary` (see below).
+  by default on Windows), `debugger`, `seed`, and `binary` (see below).
 - `vm_stop()` powers off. `vm_stop(soft=True)` presses the power button and lets an ACPI guest
   (Windows 98) shut down first.
 - `vm_status` (time, frames, held), `vm_info` (machine, CPU, RAM, cards, media, reset counts,
@@ -43,10 +44,11 @@ the cases above, and say why.
 
 ## Seeing and typing
 
-- **Text modes:** `screen_text` (exact, cheap), `wait_for_text(text, timeout_ms)`.
+- **Text modes:** `screen_text` (exact, cheap; CP437 on PC/AT, Shift JIS on PC-98), `wait_for_text(text, timeout_ms)`.
 - **Graphics:** `screenshot`. Compare frames rather than guessing from one.
-- **Keyboard:** `type_text("dir\n")`, `press_keys(["ctrl", "alt", "del"])`, or `act(hold_keys, ms)`
-  to hold keys for an exact time and get the frame at the end: one turn of a real-time game.
+- **Keyboard:** `type_text("dir\n")` (uses 86Box's layout-aware `type`, US on PC/AT and JIS on PC-98),
+  `press_keys(["ctrl", "alt", "del"])`, or `act(hold_keys, ms)` to hold keys for an exact time and
+  get the frame at the end: one turn of a real-time game.
 - **Mouse:** relative (`mouse(dx, dy)`); `mouse(left=True, release=False)` keeps the button down
   (a dropdown that picks on release), and the next `mouse` call lets go. `mouse_to(x, y)` closes the
   loop by finding the pointer on screen, or in memory if the program publishes it; `mouse_drag` for
@@ -69,8 +71,10 @@ the cases above, and say why.
   `record_stop`/`record_stop_all` overlays each frame's CPU cycles, sample position and
   picture/sound hashes, to show VMs or picture and sound staying in step. A sound card
   holding a DC level after playback shows as a constant level (peak = RMS), not sound.
-- **DOS:** `dos_run("command")` types it and waits for the prompt. `dos_install_files` copies onto C:
-  while the VM is stopped; `dos_put_floppy` or `cdrom_insert(files=[...])` while it runs.
+- **DOS & removable media:** `dos_run("command")` types it and waits for the prompt. `dos_install_files`
+  copies onto C: while the VM is stopped; `dos_put_floppy`, `floppy_insert`, `cdrom_insert`,
+  `rdisk_insert`, `mo_insert`, and `usb_plug` (`usb_ports` to list ports) swap media while running
+  (images, folders or archives).
 
 ## Memory and state
 
@@ -81,10 +85,11 @@ showing.
 
 ## Workflows
 
-**Install an OS or a program.** Insert media (`floppy_insert`, `cdrom_insert`), boot held,
-`wait_for_text` or `screenshot` at each step, answer with `press_keys`/`type_text`. Hold through
-the whole install so nothing times out between your moves. `record_start(dir)` before booting, and
-`record_stop(video=...)` after, give a captioned video of the whole thing.
+**Install an OS or a program.** Insert media (`floppy_insert`, `cdrom_insert`, `rdisk_insert`,
+`mo_insert`, `usb_plug`), boot held, `wait_for_text` or `screenshot` at each step, answer with
+`press_keys`/`type_text`. Hold through the whole install so nothing times out between your moves.
+`record_start(dir)` before booting, and `record_stop(video=...)` after, give a captioned video of
+the whole thing.
 
 **Play a real-time game.** Held, one `act` per decision: hold the keys for the ms you mean, look at
 the returned frame, decide. Read the game's state from memory once you've found it.

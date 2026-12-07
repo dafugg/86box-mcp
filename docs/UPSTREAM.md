@@ -80,11 +80,24 @@ before, and the I/O and PCI tools use the GDB stub.
 feed a sine wave into the guest's audio input for recording tests. A frequency
 of 0 restores host input.
 
-`86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool. It points to the
-merge of #8819 (`99eacf5c6`, 2026-11-12).
+### ACPI sleep, paced steps, removable media, USB, and PC-98
+
+Later automation additions (through branch `ccr-59f92220-ol78i0`, commit `85b8df154`):
+
+| Change | What it adds |
+|---|---|
+| `wake`, `reasons_back`, `"stopped":"sleep"` | Wake a guest paused in ACPI sleep (`wake` tool); `release`/`status` report `reasons_back` (pauses deferred while held); timed commands report `"stopped":"sleep"` |
+| `step <ms> paced` | Step from held following `ff` pacing instead of running unpaced (`step(ms, paced=True)`, `step_all(..., paced=True)`) |
+| `rdisk load\|eject`, `mo load\|eject` | Mount and eject removable disks (ZIP/JAZ) and magneto-optical disks (`rdisk_insert`/`rdisk_eject`, `mo_insert`/`mo_eject`), including folders/archives with `wp://` and `left_out` |
+| `usb ports\|plug\|unplug` | List USB ports and plug/unplug USB flash drives (`usb_ports`, `usb_plug`, `usb_unplug`), including folders/archives with `wp://` and `left_out` |
+| `fdd load`, `cd load` folders/archives | Mount folders and archives directly as in-memory FAT12 disks (`fdd load`, reporting `left_out`) or virtual ISOs (`cd load`) |
+| `type <text>`, PC-98 `text` & keys | Layout-aware typing (`type_text`, US on PC/AT and JIS on PC-98, Caps Lock aware, with fallback to `key` on older 86Box); PC-98 text plane as Shift JIS (`mode: -1`, `charset: "shift_jis"`) and Japanese 106-key scancodes (`kana`, `ro`, `xfer`, `nfer`, `yen`, `kp_equals`, `kp_comma`) |
+
+`86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool (`85b8df154`).
 Any later master works too; the build scripts only warn about an older one.
 The server checks for `ff` in `status` before sending `quit soft`, because an
-older 86Box takes any `quit ...` as a hard quit.
+older 86Box takes any `quit ...` as a hard quit, and `type_text` falls back to
+per-key scancodes on an 86Box without `type`.
 
 Build 86Box with `-D AUTOMATION=ON`; it's off by default, so official releases
 don't have the socket. [automation-code-guide.md](automation-code-guide.md)

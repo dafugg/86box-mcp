@@ -360,7 +360,8 @@ class VM:
         self.breaks: set[tuple[int, str, int]] = set()   # (address, kind, length) set through the stub
 
     def start(self, held: bool = True, window: bool | None = None, extra_args: list[str] | None = None,
-              com1_log: bool = False, debugger: bool = False, serial_ports: list[int] | None = None) -> dict:
+              com1_log: bool = False, debugger: bool = False, serial_ports: list[int] | None = None,
+              seed: int | None = None) -> dict:
         """Launch 86Box. window=True shows the normal 86Box window (outside Windows: on Wayland if
         there is a compositor, falling back to $DISPLAY; see _window_platform); the default, None,
         shows it on Windows and runs headless elsewhere (BOX86_WINDOW=1 or 0 sets it).
@@ -368,7 +369,8 @@ class VM:
         byte-for-byte reproducible). debugger=True attaches to 86Box's GDB stub, for breakpoints,
         instruction steps and port I/O (86Box built with -D GDBSTUB=ON); see self.gdb. serial_ports:
         COM ports to give the automation backend (both directions over the automation socket; needs
-        an 86Box with it), e.g. [1]; COM1 there takes precedence over com1_log."""
+        an 86Box with it), e.g. [1]; COM1 there takes precedence over com1_log. seed: fixed RNG seed
+        (--automation-seed) for repeatable MACs and 86F weak bits."""
         if not (self.vm_dir / "86box.cfg").exists():
             raise FileNotFoundError(f"{self.vm_dir}/86box.cfg not found")
         if not self.binary.exists():
@@ -409,6 +411,8 @@ class VM:
             args.append("--automation-insecure")
         if held:
             args.append("--automation-hold")
+        if seed is not None:
+            args += ["--automation-seed", str(int(seed))]
         args += extra_args or []
         env = dict(os.environ)
         if window is None:
@@ -725,36 +729,62 @@ class VM:
         iso.close()
         return iso_path
 
+    @staticmethod
+    def _split_wp(path: str | os.PathLike, write_protect: bool) -> tuple[str | os.PathLike, bool]:
+        if isinstance(path, str) and path.startswith("wp://"):
+            return path[5:], True
+        return path, write_protect
+
     def visible(self, path: str | os.PathLike) -> Path:
         """path, as 86Box can open it. The Docker wrapper mounts only $HOME, /tmp and the repo, so
-        files elsewhere are copied into the run directory first; a native 86Box sees everything."""
+        files or folders elsewhere are copied into the run directory first; a native 86Box sees everything."""
         path = Path(path).expanduser().resolve()
         dockerised = self.binary.suffix == ".sh"      # docker/86box.sh, or a copy of it for another build
         if dockerised and not any(path.is_relative_to(p) for p in (Path.home(), Path("/tmp"))):
             copy = self.run_dir / path.name
-            shutil.copy(path, copy)
-            if path.suffix.lower() == ".cue":          # and the track files the cue sheet names
-                for name in re.findall(r'^\s*FILE\s+"([^"]+)"', path.read_text(errors="replace"), re.M | re.I):
-                    shutil.copy(path.parent / name, self.run_dir / Path(name).name)
+            if path.is_dir():
+                shutil.copytree(path, copy, dirs_exist_ok=True)
+            else:
+                shutil.copy(path, copy)
+                if path.suffix.lower() == ".cue":      # and the track files the cue sheet names
+                    for name in re.findall(r'^\s*FILE\s+"([^"]+)"', path.read_text(errors="replace"), re.M | re.I):
+                        shutil.copy(path.parent / name, self.run_dir / Path(name).name)
             path = copy
         return path
 
     def media(self, path: str | os.PathLike) -> str:
-        """An image file, as 86Box can open it."""
+        """An image file, folder or archive, as 86Box can open it."""
         return str(self.visible(path))      # str: Path would collapse "//"
 
     def load_cdrom(self, image: str | os.PathLike, drive: int = 0) -> dict:
-        """Insert a CD image."""
-        return self.auto.call(f"cd load {drive} {self.media(image)}")
+        """Insert a CD image, folder or archive."""
+        return self.auto.cd_load(drive, self.media(image))
 
     def load_floppy(self, img: str | os.PathLike, drive: int = 0, write_protect: bool = False) -> dict:
-        """Insert a floppy image. 86Box answers ok even when it can't load one, so check it's in."""
-        img = ("wp://" if write_protect else "") + self.media(img)
-        reply = self.auto.call(f"fdd load {drive} {img}")
+        """Insert a floppy image, folder or archive. Older 86Box builds answer ok even when they
+        can't load one, so check it's in."""
+        img, write_protect = self._split_wp(img, write_protect)
+        path = self.media(img)
+        reply = self.auto.fdd_load(drive, path, write_protect)
         if not any(f["drive"] == drive for f in self.auto.info()["floppy"]):
-            raise AutomationError(f"86Box did not load the floppy image {img}; the log may say why:\n"
+            raise AutomationError(f"86Box did not load the floppy image {path}; the log may say why:\n"
                                   f"{self.log_tail(5)}")
         return reply
+
+    def load_rdisk(self, image: str | os.PathLike, drive: int = 0, write_protect: bool = False) -> dict:
+        """Insert a removable disk image, folder or archive."""
+        image, write_protect = self._split_wp(image, write_protect)
+        return self.auto.rdisk_load(drive, self.media(image), write_protect)
+
+    def load_mo(self, image: str | os.PathLike, drive: int = 0, write_protect: bool = False) -> dict:
+        """Insert a magneto-optical disk image, folder or archive."""
+        image, write_protect = self._split_wp(image, write_protect)
+        return self.auto.mo_load(drive, self.media(image), write_protect)
+
+    def usb_plug(self, port: str | int, image: str | os.PathLike, write_protect: bool = False) -> dict:
+        """Plug a USB flash drive image, folder or archive into a USB port."""
+        image, write_protect = self._split_wp(image, write_protect)
+        return self.auto.usb_plug(port, self.media(image), write_protect)
 
 
 
