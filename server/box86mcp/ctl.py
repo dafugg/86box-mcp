@@ -34,7 +34,7 @@ SERVER = Path(sys.executable).with_name("box86mcp")
 # Calls that already return a frame, or after which there is no machine to look at.
 NO_EXTRA_FRAME = {"screenshot", "act", "vm_stop", "vm_create", "dos_create_vm", "dos_install_files"}
 # Read-only calls: nothing changes on screen, so they are not recorded at all.
-READ_ONLY = {"screen_text", "registers", "vm_info", "vm_status", "read_memory", "serial_read"}
+READ_ONLY = {"screen_text", "registers", "vm_info", "vm_status", "read_memory", "serial_read", "usb_ports"}
 
 
 async def serve(sock_path: str, record: Path | None, out: Path) -> None:
@@ -240,7 +240,8 @@ def render_timeline(frames_dir: Path, output: Path, calls_log: Path | None = Non
         calls = [c for c in calls if c.get("start_ms") is not None]
     # Real speed only around input (pointer moves, typing, media swaps); polling and waiting fast-forward.
     interactive = {"mouse", "tablet", "together", "mouse_to", "mouse_state", "mouse_drag", "press_keys", "type_text", "act", "floppy_insert",
-                   "floppy_eject", "cdrom_insert", "cdrom_eject", "reset", "dos_put_floppy", "note"}
+                   "floppy_eject", "cdrom_insert", "cdrom_eject", "rdisk_insert", "rdisk_eject", "mo_insert", "mo_eject",
+                   "usb_plug", "usb_unplug", "wake", "reset", "dos_put_floppy", "note"}
     active = [(c["start_ms"], (c["end_ms"] or c["start_ms"]) + linger_ms) for c in calls if c["tool"] in interactive]
 
     shown = [c for c in calls if c["tool"] not in {"screenshot", "step", "note"} | READ_ONLY]

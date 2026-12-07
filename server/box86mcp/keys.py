@@ -22,7 +22,9 @@ KEYS: dict[str, int] = {
     "scrolllock": 0x46, "kp7": 0x47, "kp8": 0x48, "kp9": 0x49, "kp_minus": 0x4A,
     "kp4": 0x4B, "kp5": 0x4C, "kp6": 0x4D, "kp_plus": 0x4E, "kp1": 0x4F,
     "kp2": 0x50, "kp3": 0x51, "kp0": 0x52, "kp_period": 0x53, "f11": 0x57,
-    "f12": 0x58,
+    "f12": 0x58, "kp_equals": 0x59,
+    # Japanese 106-key / PC-98 keys.
+    "kana": 0x70, "ro": 0x73, "xfer": 0x79, "nfer": 0x7B, "yen": 0x7D, "kp_comma": 0x7E,
     # Extended keys.
     "kp_enter": 0x11C, "rctrl": 0x11D, "kp_divide": 0x135, "ralt": 0x138,
     "home": 0x147, "up": 0x148, "pageup": 0x149, "left": 0x14B, "right": 0x14D,
@@ -33,6 +35,7 @@ KEYS: dict[str, int] = {
 ALIASES = {
     "escape": "esc", "return": "enter", "control": "ctrl", "bksp": "backspace",
     "pgup": "pageup", "pgdn": "pagedown", "ins": "insert", "del": "delete",
+    "henkan": "xfer", "muhenkan": "nfer",
     "-": "minus", "=": "equals", "[": "lbracket", "]": "rbracket", ";": "semicolon",
     "'": "quote", "`": "backquote", "\\": "backslash", ",": "comma", ".": "period",
     "/": "slash",

@@ -31,6 +31,29 @@ def decode_cp437(data: bytes) -> str:
     return "".join(" " if b == 0 else CP437[b] for b in data)
 
 
+def decode_shift_jis(data: bytes) -> str:
+    # Null cells are blank spaces; cp932 covers Shift JIS plus NEC PC-98 extensions.
+    return bytes(0x20 if b == 0 else b for b in data).decode("cp932", errors="replace")
+
+
+_TYPE_ESCAPES = {
+    "\\": "\\\\",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+    "\b": "\\b",
+    "\x1b": "\\e",
+}
+
+
+def _encode_type_char(ch: str) -> str:
+    if ch in _TYPE_ESCAPES:
+        return _TYPE_ESCAPES[ch]
+    if 0x20 <= ord(ch) <= 0x7E:
+        return ch
+    raise ValueError(f"cannot type character {ch!r}")
+
+
 @dataclass
 class TextScreen:
     mode: int
@@ -39,6 +62,7 @@ class TextScreen:
     cursor: tuple[int, int]
     lines: list[str]
     attrs: list[bytes]
+    charset: str = "cp437"
 
     def render(self, cursor: bool = True) -> str:
         out = [line.rstrip() for line in self.lines]
@@ -46,7 +70,9 @@ class TextScreen:
             out.pop()
         text = "\n".join(out)
         if cursor:
-            text += f"\n[mode {self.mode:02x}h {self.cols}x{self.rows}, cursor row {self.cursor[0]} col {self.cursor[1]}]"
+            mode = "pc98" if self.mode == -1 else f"mode {self.mode:02x}h"
+            pos = "cursor off" if self.cursor == (-1, -1) else f"cursor row {self.cursor[0]} col {self.cursor[1]}"
+            text += f"\n[{mode} {self.cols}x{self.rows}, {pos}]"
         return text
 
 
@@ -178,6 +204,10 @@ class Automation:
                 raise
             return self._reply()
 
+    def remove_file(self, name: str) -> dict:
+        """Delete a file sent with put_file (media remove)."""
+        return self.call(f"media remove {name}")
+
     def can_put_files(self) -> bool:
         """Whether this 86Box takes files over the connection (media put): asking it to remove a file
         by a name it never accepts tells an 86Box that has the command from one that hasn't."""
@@ -206,6 +236,10 @@ class Automation:
 
     def release(self) -> dict:
         return self.call("release")
+
+    def wake(self) -> dict:
+        """Wake a guest paused in an ACPI sleeping state."""
+        return self.call("wake")
 
     def fast_forward(self, on: bool | None = None) -> dict:
         """Turn fast forward on or off (None: just report it). The reply's ff is the state now."""
@@ -236,8 +270,9 @@ class Automation:
             if left <= 0 or done(r) or r.get("stopped"):
                 return r
 
-    def step(self, ms: int) -> dict:
-        return self._chunked(ms, lambda q: self.call(f"step {q}"), done=lambda r: False)
+    def step(self, ms: int, paced: bool = False) -> dict:
+        suffix = " paced" if paced else ""
+        return self._chunked(ms, lambda q: self.call(f"step {q}{suffix}"), done=lambda r: False)
 
     def keys(self, down: bool, scancodes: list[int]) -> dict:
         if not scancodes:
@@ -245,8 +280,46 @@ class Automation:
         codes = " ".join(f"0x{c:x}" for c in scancodes)
         return self.call(f"key {'down' if down else 'up'} {codes}")
 
+    # Bytes per `type` payload, safely inside 86Box's 4096-byte request line.
+    TYPE_CHUNK_BYTES = 3500
+
+    def type_text(self, text: str) -> dict:
+        """Type text on the guest's keyboard layout (US on PC/AT, JIS on PC-98) via `type <text>`."""
+        if not text:
+            return self.status()
+        tokens = [_encode_type_char(ch) for ch in text]
+        max_chars = max(1, self.chunk_ms // 8) if self.chunk_ms else len(tokens)
+        reply = None
+        i = 0
+        while i < len(tokens):
+            chunk: list[str] = []
+            size = 0
+            while i < len(tokens) and len(chunk) < max_chars:
+                tok = tokens[i]
+                # Leading/trailing spaces become \s (+1 byte), so leave headroom.
+                if chunk and size + len(tok) + 1 > self.TYPE_CHUNK_BYTES:
+                    break
+                chunk.append(tok)
+                size += len(tok)
+                i += 1
+            if chunk[0] == " ":
+                chunk[0] = "\\s"
+            if chunk[-1] == " ":
+                chunk[-1] = "\\s"
+            reply = self.call("type " + "".join(chunk))
+            if reply.get("stopped"):
+                return reply
+        assert reply is not None
+        return reply
+
     def mouse(self, dx: int, dy: int, buttons: int) -> dict:
         return self.call(f"mouse {int(dx)} {int(dy)} {int(buttons)}")
+
+    def tablet(self, x: int, y: int, buttons: int = 1) -> dict:
+        return self.call(f"tablet {int(x)} {int(y)} {int(buttons)}")
+
+    def tablet_out(self) -> dict:
+        return self.call("tablet out")
 
     def screenshot(self, path: str | None = None) -> dict:
         """With a path, 86Box writes the PNG there (on its own machine). Without, the PNG comes back
@@ -261,13 +334,16 @@ class Automation:
 
     def text(self) -> TextScreen:
         r = self.call("text")
+        charset = r.get("charset", "cp437")
+        decode = decode_shift_jis if charset == "shift_jis" else decode_cp437
         return TextScreen(
             mode=r["mode"],
             cols=r["cols"],
             rows=r["rows"],
             cursor=tuple(r["cursor"]),
-            lines=[decode_cp437(bytes.fromhex(h)) for h in r["chars"]],
+            lines=[decode(bytes.fromhex(h)) for h in r["chars"]],
             attrs=[bytes.fromhex(h) for h in r["attrs"]],
+            charset=charset,
         )
 
     @staticmethod
@@ -342,11 +418,68 @@ class Automation:
         r.pop("ok", None)
         return r
 
-    def wait_text(self, text: str, timeout_ms: int) -> dict:
-        return self._chunked(timeout_ms, lambda q: self.call(f"wait text {q} {text}"))
+    def wait_text(self, text: str | bytes, timeout_ms: int) -> dict:
+        if isinstance(text, bytes):
+            wire = text.decode("latin-1")
+        elif text.isascii():
+            wire = text
+        elif self.status().get("bios_mode") == -1:
+            wire = text.encode("cp932").decode("latin-1")
+        else:
+            try:
+                wire = text.encode("cp437").decode("latin-1")
+            except UnicodeEncodeError:
+                wire = text
+        return self._chunked(timeout_ms, lambda q: self.call(f"wait text {q} {wire}"))
 
     def wait_mem(self, addr: int, data: bytes, timeout_ms: int) -> dict:
         return self._chunked(timeout_ms, lambda q: self.call(f"wait mem {q} 0x{addr:x} {data.hex()}"))
+
+    # Removable media and USB -------------------------------------------------
+
+    @staticmethod
+    def _wp_path(path: str, write_protect: bool) -> str:
+        return f"wp://{path}" if write_protect and not path.startswith("wp://") else path
+
+    def fdd_load(self, drive: int, path: str, write_protect: bool = False) -> dict:
+        return self.call(f"fdd load {int(drive)} {self._wp_path(path, write_protect)}")
+
+    def fdd_eject(self, drive: int) -> dict:
+        return self.call(f"fdd eject {int(drive)}")
+
+    def cd_load(self, drive: int, path: str) -> dict:
+        return self.call(f"cd load {int(drive)} {path}")
+
+    def cd_eject(self, drive: int) -> dict:
+        return self.call(f"cd eject {int(drive)}")
+
+    def rdisk_load(self, drive: int, path: str, write_protect: bool = False) -> dict:
+        return self.call(f"rdisk load {int(drive)} {self._wp_path(path, write_protect)}")
+
+    def rdisk_eject(self, drive: int) -> dict:
+        return self.call(f"rdisk eject {int(drive)}")
+
+    def mo_load(self, drive: int, path: str, write_protect: bool = False) -> dict:
+        return self.call(f"mo load {int(drive)} {self._wp_path(path, write_protect)}")
+
+    def mo_eject(self, drive: int) -> dict:
+        return self.call(f"mo eject {int(drive)}")
+
+    @staticmethod
+    def _usb_port(port: str | int) -> str:
+        label = str(port).strip()
+        if not label or any(c.isspace() for c in label):
+            raise ValueError(f"bad USB port label {port!r}")
+        return label
+
+    def usb_ports(self) -> list[dict]:
+        return self.call("usb ports")["ports"]
+
+    def usb_plug(self, port: str | int, path: str, write_protect: bool = False) -> dict:
+        return self.call(f"usb plug {self._usb_port(port)} {self._wp_path(path, write_protect)}")
+
+    def usb_unplug(self, port: str | int) -> dict:
+        return self.call(f"usb unplug {self._usb_port(port)}")
 
     # Serial ports with the "automation" backend (serialN_device = automation) ----------------
 

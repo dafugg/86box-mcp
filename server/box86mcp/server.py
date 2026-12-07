@@ -150,13 +150,13 @@ def _advance(ms: int) -> None:
         time.sleep(ms / 1000)
 
 
-def _step(ms: int) -> dict:
+def _step(ms: int, paced: bool = False) -> dict:
     """Step the selected VM ms, and every other held VM in its group with it, in lockstep."""
     states = [(n, st) for n, st in _group_states(_group_of(_current)) if st.held]
     if (len(states) > 1 or _has_serial(_current)) and any(n == _current for n, _ in states):
-        _run_in_lockstep(states, ms, _quantum_ms)
+        _run_in_lockstep(states, ms, _quantum_ms, paced=paced)
         return vm().auto.status()
-    return vm().auto.step(ms)
+    return vm().auto.step(ms, paced=paced)
 
 
 def _wait(native, timeout_ms: int, carry=None) -> dict:
@@ -181,11 +181,11 @@ def _wait(native, timeout_ms: int, carry=None) -> dict:
             for j in jobs:
                 j.result()
             ran = r["ms"] - before
-            if ran < q:
+            if ran < q and not r.get("stopped"):
                 me.auto.step(q - ran)
             _pump_serial(states)
             waited += q
-            if r.get("matched") or waited >= timeout_ms:
+            if r.get("matched") or r.get("stopped") or waited >= timeout_ms:
                 return r
             if carry:
                 carry(r)
@@ -207,6 +207,8 @@ def _time_note(info: dict) -> str:
     note = f"emulated t={info.get('ms')}ms frame={info.get('frames')}"
     if info.get("stopped") == "debugger":
         note += "; STOPPED: 86Box's GDB stub has the CPU stopped"
+    elif info.get("stopped") == "sleep":
+        note += "; STOPPED: the guest entered ACPI sleep (call wake first)"
     return note
 
 
@@ -350,7 +352,7 @@ def _default_vm_dir() -> str:
 @tool()
 def vm_start(vm_dir: str | None = None, held: bool = True, window: bool | None = None, com1_log: bool = False,
              debugger: bool = False, binary: str | None = None, group: str | None = None,
-             serial: list[int] | None = None) -> str:
+             serial: list[int] | None = None, seed: int | None = None) -> str:
     """Boot the 86Box machine whose 86box.cfg lives in vm_dir. Without vm_dir: the VM this session
     last created or started, else $BOX86_VM_DIR, else the last VM started by any session.
 
@@ -372,6 +374,8 @@ def vm_start(vm_dir: str | None = None, held: bool = True, window: bool | None =
     bisect builds: vm_start(binary=A), measure, vm_stop, then binary=B.
     group: the lockstep group (see vm_group); by default the VM's earlier one, else "default", so
     VMs started together step together.
+    seed: fixed RNG seed (--automation-seed) so generated MACs, 86F weak bits and other random
+    numbers are repeatable across runs.
     """
     global _vm, _held, _last_dir
     if group is not None:
@@ -385,7 +389,7 @@ def vm_start(vm_dir: str | None = None, held: bool = True, window: bool | None =
         _binary = _find_binary(binary)
     _vm = VM(vm_dir, binary=_binary) if _binary else VM(vm_dir)
     _detach_serial(_current)
-    status = _vm.start(held=held, window=window, com1_log=com1_log, debugger=debugger, serial_ports=serial)
+    status = _vm.start(held=held, window=window, com1_log=com1_log, debugger=debugger, serial_ports=serial, seed=seed)
     _held = held
     _last_dir = _vm.vm_dir
     _remember_vm_dir(_vm.vm_dir)
@@ -532,7 +536,7 @@ def vm_list() -> list[dict]:
 
 
 @tool()
-def step_all(ms: int, quantum_ms: int | None = None, group: str | None = None) -> str:
+def step_all(ms: int, quantum_ms: int | None = None, group: str | None = None, paced: bool = False) -> str:
     """Run every running VM of a group ms of emulated time in lockstep, for multiplayer between VMs.
 
     group: by default the current VM's ("default" unless vm_group or vm_start put it in another).
@@ -541,7 +545,8 @@ def step_all(ms: int, quantum_ms: int | None = None, group: str | None = None) -
     after each quantum, so their clocks never drift apart by more than one quantum. Packets between
     them (86Box's network switch) travel in host time, so an exchange lands within a quantum of when
     it was sent: close, but not bit-for-bit repeatable the way one held VM is. Smaller quanta are
-    closer and slower. Other tools step a group together too; this is the one that needs no input.
+    closer and slower. paced=True follows each VM's fast_forward setting instead of running unpaced.
+    Other tools step a group together too; this is the one that needs no input.
     """
     quantum_ms = quantum_ms or _quantum_ms
     if ms <= 0 or quantum_ms <= 0:
@@ -549,7 +554,7 @@ def step_all(ms: int, quantum_ms: int | None = None, group: str | None = None) -
     states = _states_or_fail(group)
     t0 = time.monotonic()
     start = _align(states)
-    _run_in_lockstep(states, ms, quantum_ms)
+    _run_in_lockstep(states, ms, quantum_ms, paced=paced)
     end = {name: st.vm.auto.status()["ms"] for name, st in states}
     wall = time.monotonic() - t0
     times = ", ".join(f"{n} t={end[n]}ms" for n in end)
@@ -564,13 +569,13 @@ def _states_or_fail(group: str | None) -> list[tuple[str, _VMState]]:
     return states
 
 
-def _run_in_lockstep(states, ms: int, quantum_ms: int) -> None:
+def _run_in_lockstep(states, ms: int, quantum_ms: int, paced: bool = False) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     rounds, rest = divmod(ms, quantum_ms)
     with ThreadPoolExecutor(len(states)) as pool:
         for q in [quantum_ms] * rounds + ([rest] if rest else []):
-            list(pool.map(lambda nst: nst[1].vm.auto.step(q), states))
+            list(pool.map(lambda nst: nst[1].vm.auto.step(q, paced=paced), states))
             _pump_serial(states)
 
 
@@ -959,7 +964,16 @@ def release() -> str:
     _held = False
     v = vm()
     v.let_cpu_run()
-    return _time_note(v.auto.release())
+    r = v.auto.release()
+    reasons = r.get("reasons_back") or []
+    suffix = f"; paused by {', '.join(reasons)}" if reasons else ""
+    return _time_note(r) + suffix
+
+
+@tool()
+def wake() -> str:
+    """Wake a guest that is paused in an ACPI sleeping state, as 86Box's Resume action does."""
+    return _time_note(vm().auto.wake())
 
 
 @tool()
@@ -967,7 +981,8 @@ def fast_forward(on: bool | None = None) -> str:
     """Turn 86Box's fast forward on or off (on=None just reports it), as its menu does.
 
     With it on, a released machine runs as fast as the host allows instead of in real time: good for
-    getting through a slow install or boot. A held machine is unaffected; its steps are already unpaced.
+    getting through a slow install or boot. A held machine is unaffected unless step(..., paced=True)
+    is used; its steps are otherwise unpaced.
     Released, tools that wait (press_keys, type_text) wait in host time, so more emulated time passes.
     """
     r = vm().auto.fast_forward(on)
@@ -975,9 +990,13 @@ def fast_forward(on: bool | None = None) -> str:
 
 
 @tool()
-def step(ms: int) -> str:
-    """Run exactly ms milliseconds of emulated time (as fast as the host allows), then hold again."""
-    return _time_note(_step(ms))
+def step(ms: int, paced: bool = False) -> str:
+    """Run exactly ms milliseconds of emulated time, then hold again.
+
+    By default a held step runs as fast as the host allows. paced=True follows 86Box's fast_forward
+    setting instead (e.g. real-time pacing when fast_forward is off).
+    """
+    return _time_note(_step(ms, paced=paced))
 
 
 @tool()
@@ -1000,7 +1019,8 @@ def screenshot(max_width: int = 640) -> list:
 
 @tool()
 def screen_text() -> str:
-    """The text-mode screen as plain text (CP437 decoded), with video mode and cursor position."""
+    """The text-mode screen as plain text (CP437 on PC/AT, Shift JIS on PC-98), with video mode
+    and cursor position."""
     return vm().auto.text().render()
 
 
@@ -1012,7 +1032,8 @@ def press_keys(keys: list[str], hold_ms: int = 60, gap_ms: int = 60) -> str:
     """Press keys or combos in sequence, e.g. ["enter"], ["ctrl+c"], ["up","up","space"], ["alt+f","x"].
 
     Names: letters, digits, f1-f12, esc, enter, space, tab, backspace, up/down/left/right, home/end,
-    pageup/pagedown, insert/delete, ctrl/alt/shift (and l/r variants), kp0-kp9, or hex scancodes like 0x1c.
+    pageup/pagedown, insert/delete, ctrl/alt/shift (and l/r variants), kp0-kp9, kp_equals, kp_comma,
+    kana, ro, xfer/henkan, nfer/muhenkan, yen, or hex scancodes like 0x1c.
     """
     v = vm()
     for combo in keys:
@@ -1120,8 +1141,7 @@ def together(actions: list[dict], hold_ms: int = 60, gap_ms: int = 60) -> str:
             f"now t={max(end.values())}ms on all {len(states)} VMs of the group")
 
 
-def _type(text: str, ms_per_key: int) -> None:
-    v = vm()
+def _type_keys(v: VM, text: str, ms_per_key: int) -> None:
     shift = K.scancode("shift")
     for ch in text:
         code, shifted = K.char_keys(ch)
@@ -1135,11 +1155,48 @@ def _type(text: str, ms_per_key: int) -> None:
         _advance(ms_per_key - ms_per_key // 2)
 
 
+def _type(text: str, ms_per_key: int | None = None) -> dict:
+    v = vm()
+    if not text:
+        return v.auto.status()
+    states = [(n, st) for n, st in _group_states(_group_of(_current)) if st.held]
+    lockstep = (len(states) > 1 or _has_serial(_current)) and any(n == _current for n, _ in states)
+    if getattr(v.auto, "has_type", True):
+        try:
+            if ms_per_key is None and not lockstep:
+                reply = v.auto.type_text(text)
+                v.auto.has_type = True
+                return reply
+            reply = None
+            for ch in text:
+                reply = v.auto.type_text(ch)
+                v.auto.has_type = True
+                if reply.get("stopped"):
+                    return reply
+                if ms_per_key:
+                    _advance(ms_per_key)
+                elif lockstep:
+                    _align(states)
+                    _pump_serial(states)
+            return reply or v.auto.status()
+        except AutomationError as e:
+            if "unknown command" not in str(e):
+                raise
+            v.auto.has_type = False
+    _type_keys(v, text, 50 if ms_per_key is None else ms_per_key)
+    return v.auto.status()
+
+
 @tool()
-def type_text(text: str, ms_per_key: int = 50) -> str:
-    """Type text on the emulated keyboard (US layout). Use \\n for Enter."""
-    _type(text, ms_per_key)
-    return f"typed {len(text)} chars; {_time_note(vm().auto.status())}"
+def type_text(text: str, ms_per_key: int | None = None) -> str:
+    """Type text on the emulated keyboard using the guest's layout (US on PC/AT, JIS on PC-98).
+
+    Supports printable ASCII plus \\n (Enter), \\t (Tab), \\b (Backspace) and \\x1b (Esc). By default
+    uses 86Box's native `type` command (2 ms per key event, Caps Lock aware on AT machines; falls back
+    to per-key scancodes on older 86Box builds). Pass ms_per_key to add extra pacing between characters.
+    """
+    reply = _type(text, ms_per_key)
+    return f"typed {len(text)} chars; {_time_note(reply)}"
 
 
 @tool()
@@ -1172,13 +1229,13 @@ def tablet(x: int, y: int, buttons: int = 1, hold_ms: int = 30, release: bool = 
     tablet. Needs 86Box with the automation "tablet" command.
     """
     v = vm()
-    v.auto.call(f"tablet {int(x)} {int(y)} {int(buttons)}")
+    v.auto.tablet(x, y, buttons)
     _advance(hold_ms)
     if release:
         if buttons:
-            v.auto.call(f"tablet {int(x)} {int(y)} 0")
+            v.auto.tablet(x, y, 0)
             _advance(hold_ms)
-        v.auto.call("tablet out")
+        v.auto.tablet_out()
     return _time_note(v.auto.status())
 
 
@@ -1492,15 +1549,15 @@ def dos_run(command: str, timeout_ms: int = 30000, poll_ms: int = 100) -> str:
     Gives up after timeout_ms of emulated time (the program may still be running or waiting for input).
     """
     v = vm()
-    _type(command + "\n", 40)
+    _type(command + "\n")
     waited = 0
     while waited < timeout_ms:
         _advance(poll_ms)
         waited += poll_ms
-        scr = v.auto.text() if v.auto.status().get("bios_mode", 0) in (2, 3, 7) else None
+        scr = v.auto.text() if v.auto.status().get("bios_mode", 0) in (-1, 2, 3, 7) else None
         if scr:
             row, col = scr.cursor
-            line = scr.lines[row].rstrip() if row < len(scr.lines) else ""
+            line = scr.lines[row].rstrip() if 0 <= row < len(scr.lines) else ""
             if _PROMPT.match(line) and col == len(line):
                 return scr.render()
     try:
@@ -1870,43 +1927,80 @@ def serial_write(text: str = "", port: int = 1, hex: str = "") -> str:
     return f"queued {queued} bytes for COM{port}"
 
 
-# Files ---------------------------------------------------------------------
+@tool()
+def serial_lines(port: int = 1, cts: bool = True, dsr: bool = True, dcd: bool = True, ri: bool = False) -> dict:
+    """Set the modem status lines the guest sees on a COM port (started with vm_start(serial=[port])):
+    cts, dsr, dcd (all on by default) and ri (off by default). Returns the line states, including the
+    guest's own dtr, rts and break."""
+    _serial_port(port)
+    r = vm().auto.serial_lines(port, cts=cts, dsr=dsr, dcd=dcd, ri=ri)
+    r.pop("ok", None)
+    return r
+
+
+# Files and removable media -------------------------------------------------
+
+
+def _floppy_drive(drive: str) -> tuple[int, str]:
+    s = str(drive).strip().rstrip(":").upper()
+    if s in ("A", "B", "C", "D"):
+        idx = ord(s) - ord("A")
+        return idx, f"{s}:"
+    if s in ("0", "1", "2", "3"):
+        idx = int(s)
+        return idx, f"{chr(ord('A') + idx)}:"
+    raise ValueError(f"bad floppy drive {drive!r}: expected A-D or 0-3")
+
+
+def _left_out_note(reply: dict) -> str:
+    left_out = reply.get("left_out")
+    return f" (some files left out: {', '.join(left_out)})" if left_out else ""
+
+
+def _media_label(path: str) -> str:
+    raw = path[5:] if path.startswith("wp://") else path
+    return Path(raw).name or raw
 
 
 @tool()
 def dos_put_floppy(paths: list[str], drive: str = "A") -> str:
     """Copy host files/directories onto a fresh 1.44 MB floppy image and insert it in drive A: or B:."""
     v = vm()
+    idx, label = _floppy_drive(drive)
     img = v.make_floppy(paths)
-    v.load_floppy(img, 0 if drive.upper().startswith("A") else 1)
+    v.load_floppy(img, idx)
     names = ", ".join(Path(p).name for p in paths)
-    return f"inserted floppy with {names} in {drive.upper()[0]}:"
+    return f"inserted floppy with {names} in {label}"
 
 
 @tool()
 def floppy_insert(image: str, drive: str = "A", write_protect: bool = False) -> str:
-    """Insert an existing floppy image (.img/.ima/.86f, ...) in drive A: or B:. Works for any guest.
+    """Insert a floppy image (.img/.ima/.86f, ...), folder or archive in drive A:-D:. Works for any guest.
 
-    With the Docker-run 86Box, images outside $HOME and /tmp are copied first. With
-    write_protect=False the guest can write to the image file itself. For a VM joined with vm_attach,
-    see there.
+    A folder or archive is mounted by 86Box as an in-memory FAT12 disk of the drive's type; if some
+    files don't fit or can't be read, the reply notes why (space, root, read). With the Docker-run
+    86Box, paths outside $HOME and /tmp are copied first. With write_protect=False the guest can
+    write to an image file itself. For a VM joined with vm_attach, see there.
     """
     v = vm()
-    v.load_floppy(image, 0 if drive.upper().startswith("A") else 1, write_protect)
-    return f"inserted {Path(image).name} in {drive.upper()[0]}:"
+    idx, label = _floppy_drive(drive)
+    reply = v.load_floppy(image, idx, write_protect)
+    return f"inserted {_media_label(image)} in {label}{_left_out_note(reply)}"
 
 
 @tool()
 def floppy_eject(drive: str = "A") -> str:
-    """Eject the floppy from drive A: or B:."""
-    vm().auto.call(f"fdd eject {0 if drive.upper().startswith('A') else 1}")
-    return f"ejected {drive.upper()[0]}:"
+    """Eject the floppy from drive A:-D:."""
+    idx, label = _floppy_drive(drive)
+    vm().auto.fdd_eject(idx)
+    return f"ejected {label}"
 
 
 @tool()
 def cdrom_insert(image: str | None = None, files: list[str] | None = None, drive: int = 0) -> str:
-    """Insert a CD in the emulated CD-ROM drive: an existing image (.iso/.cue) or a new ISO built
-    from host files and directories (ISO 9660 8.3 names plus Joliet long names).
+    """Insert a CD in the emulated CD-ROM drive: an existing image (.iso/.cue), a folder or archive
+    (mounted by 86Box as a virtual ISO), or a new ISO built from host files and directories via
+    `files` (ISO 9660 8.3 names plus Joliet long names).
 
     Works for any guest; DOS needs a CD-ROM driver and MSCDEX (or SHSUCDX) to read it. VMs made by
     vm_create/dos_create_vm have an ATAPI CD-ROM drive as primary slave (this board's BIOS leaves the
@@ -1926,8 +2020,73 @@ def cdrom_insert(image: str | None = None, files: list[str] | None = None, drive
 @tool()
 def cdrom_eject(drive: int = 0) -> str:
     """Eject the CD from an emulated CD-ROM drive."""
-    vm().auto.call(f"cd eject {drive}")
+    vm().auto.cd_eject(drive)
     return f"ejected CD-ROM drive {drive}"
+
+
+@tool()
+def rdisk_insert(image: str, drive: int = 0, write_protect: bool = False) -> str:
+    """Insert a removable disk (ZIP, JAZ, etc.) image, folder or archive in removable disk drive `drive`.
+
+    A folder or archive is mounted by 86Box as a FAT12, FAT16 or FAT32 disk on the drive's default
+    medium or the smallest one it fits; if it overflows the largest medium, the reply notes what was
+    left out (space, root, read). write_protect=True mounts it read-only.
+    """
+    reply = vm().load_rdisk(image, drive, write_protect)
+    return f"inserted {_media_label(image)} in removable disk drive {drive}{_left_out_note(reply)}"
+
+
+@tool()
+def rdisk_eject(drive: int = 0) -> str:
+    """Eject the medium from removable disk drive `drive`."""
+    vm().auto.rdisk_eject(drive)
+    return f"ejected removable disk drive {drive}"
+
+
+@tool()
+def mo_insert(image: str, drive: int = 0, write_protect: bool = False) -> str:
+    """Insert a magneto-optical disk image, folder or archive in M.O. drive `drive`.
+
+    A folder or archive is mounted by 86Box as an unpartitioned FAT disk in the medium's sector size
+    on the drive's default medium or the smallest one it fits (MiniDiscs cannot take a folder or
+    archive). write_protect=True mounts it read-only.
+    """
+    reply = vm().load_mo(image, drive, write_protect)
+    return f"inserted {_media_label(image)} in M.O. drive {drive}{_left_out_note(reply)}"
+
+
+@tool()
+def mo_eject(drive: int = 0) -> str:
+    """Eject the medium from magneto-optical drive `drive`."""
+    vm().auto.mo_eject(drive)
+    return f"ejected M.O. drive {drive}"
+
+
+@tool()
+def usb_ports() -> list[dict]:
+    """List the VM's USB ports: each port's `port` label ("1", "2", ... on root controllers; "1.2" on
+    a hub), `state` ("empty", "flash", "device", or "off"), and for a flash drive its `image`, `wp`
+    and `online`, or for another device its `device` name."""
+    return vm().auto.usb_ports()
+
+
+@tool()
+def usb_plug(port: str, image: str, write_protect: bool = False) -> str:
+    """Plug a USB flash drive into USB port `port` (e.g. "1" or "1.2" on a hub; see usb_ports).
+
+    `image` is a raw disk image, or a folder or archive (built by 86Box as a partitioned FAT disk of
+    256 MB or the smallest of 16 MB to 32 GB it fits). write_protect=True mounts it read-only. The
+    drive attaches once the emulation catches up: step briefly and check usb_ports.
+    """
+    reply = vm().usb_plug(port, image, write_protect)
+    return f"plugged {_media_label(image)} into USB port {port}{_left_out_note(reply)}"
+
+
+@tool()
+def usb_unplug(port: str) -> str:
+    """Unplug the USB flash drive from USB port `port` (e.g. "1" or "1.2"; see usb_ports)."""
+    vm().auto.usb_unplug(port)
+    return f"unplugged USB port {port}"
 
 
 # Memory and CPU ------------------------------------------------------------
