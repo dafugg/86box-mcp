@@ -82,7 +82,9 @@ of 0 restores host input.
 
 ### ACPI sleep, paced steps, removable media, USB, and PC-98
 
-Later automation additions (through branch `ccr-59f92220-ol78i0`, commit `85b8df154`):
+Later automation additions, all upstream by `86BOX_MIN_COMMIT` (among them
+[#8913](https://github.com/86Box/86Box/pull/8913), folders and archives as media, and
+[#9490](https://github.com/86Box/86Box/pull/9490), typing and keys on PC-98):
 
 | Change | What it adds |
 |---|---|
