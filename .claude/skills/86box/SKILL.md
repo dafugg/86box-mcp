@@ -63,7 +63,7 @@ the cases above, and say why.
 - **Several VMs at once:** `together([{"vm": "p1", "keys": [...]}, {"vm": "p2", "tablet": [x, y]}, ...])`
   gives each its input at the same emulated instant.
 - **Sound** (86Box with the audio capture): you can't hear it, so measure it. `sound_level(ms)` per
-  stream (main = sound cards' digital audio, music = OPL and PC speaker, cd, midi...);
+  stream (main = sound cards' digital audio, music = OPL FM; the PC speaker is in music on 86Box before 2026-11-30, in main since, cd, midi...);
   `wait_for_sound(threshold_db)` / `wait_for_silence(threshold_db, for_ms)` to run until a sound
   starts or ends; `sound_spectrogram(ms)` to see whether it's music, a tone or noise;
   `sound_save(path)` for the person to listen to. `record_start` records sound with the frames, and

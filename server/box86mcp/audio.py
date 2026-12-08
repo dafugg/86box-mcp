@@ -1,6 +1,6 @@
 """Sound recorded by 86Box's automation socket: fetch it, put it on the emulated clock, check it.
 
-86Box records every sound stream (main mix, music/OPL and PC speaker, CD, floppy, ...), each at its
+86Box records every sound stream (main mix, music/OPL, CD, floppy, ...; the PC speaker is in music on 86Box before 2026-11-30, in main since), each at its
 own rate, in memory (`audio start`), and the Puller fetches it over the automation connection
 (`audio pull`), so it works the same whether 86Box runs here or on another machine. It writes one
 WAV per stream and, at the end, sound.json: a segment's frame n is at start_ms + n * 1000 / rate of

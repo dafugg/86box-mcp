@@ -81,7 +81,9 @@ def test_speaker_and_sound_blaster(tmp_path):
     out = run(env, script)
     if "no sound" in out["start"]:
         pytest.skip("86Box without the automation audio capture")
-    assert "sound on music" in out["sound"], out["sound"]          # the PC speaker mixes into "music"
+    # The PC speaker: in "music" with the OPL until 86Box's speaker rework (2026-11-30), in "main" since.
+    speaker = "music" if "sound on music" in out["sound"] else "main"
+    assert f"sound on {speaker}" in out["sound"], out["sound"]
     assert out["spectrogram"].type == "image"
     assert "quiet since" in out["silence"]
     assert "sound on main" in out["sb"], out["sb"]                  # the Sound Blaster's DSP
@@ -89,25 +91,33 @@ def test_speaker_and_sound_blaster(tmp_path):
     assert "continuous" in out["check"] and "FRAMES MISSING" not in out["check"], out["check"]
 
     segs = {s.stream: s for s in A.load(rec)}
-    assert {"main", "music"} <= set(segs), segs
-    for name, low, high in (("music", 0.15, 0.24), ("main", 0.48, 0.52)):     # 3-4 BIOS ticks; 11111 samples
-        x = A.read(segs[name])
+    assert {"main", speaker} <= set(segs), segs
+
+    def tones(x):
+        """The stretches of sound in x, split at 50 ms of quiet."""
         mono = x.mean(axis=1)
         win = 48                                        # 1 ms; a DC level left behind isn't sound
         std = mono[:len(mono) // win * win].reshape(-1, win).std(axis=1)
         loud = np.nonzero(std > 0.02)[0]
-        tone = x[loud[0] * win:(loud[-1] + 1) * win]
+        runs = np.split(loud, np.nonzero(np.diff(loud) > 50)[0] + 1) if len(loud) else []
+        return [x[r[0] * win:(r[-1] + 1) * win] for r in runs]
+
+    beep = tones(A.read(segs[speaker]))[0]
+    sb = tones(A.read(segs["main"]))[-1]
+    for name, tone, low, high in (("speaker", beep, 0.15, 0.24), ("sb", sb, 0.48, 0.52)):  # 3-4 BIOS ticks; 11111 samples
         length = len(tone) / A.RATE
         hz = A.dominant_hz(tone)[0][0]
         assert low < length < high, (name, length)
         assert abs(hz - 1000) < 5, (name, hz)
-        assert not A.find_gaps(x, 0), name
+    for name in {"main", speaker}:
+        assert not A.find_gaps(A.read(segs[name]), 0), name
 
     # Each frame's stamps: CPU cycles always increase, and its sample position agrees with its
     # cycle time (both count emulated time from the start of the recording).
     stamps = [json.loads(line) for line in (rec / "frames.jsonl").read_text().splitlines()]
     assert len(stamps) > 10
     assert all(b["cycles"] > a["cycles"] for a, b in zip(stamps, stamps[1:]))
+
     for st in stamps:
         assert abs(st["audio"]["main"] - st["us"] * 48000 / 1e6) <= 2, st
 

@@ -1740,7 +1740,7 @@ def sound_tone(hz: float, dbfs: float = -6.0) -> str:
 def sound_level(ms: int = 200) -> str:
     """How loud each sound stream was over the last ms of emulated time (up to 10 s): peak and RMS
     in dBFS (0 = full scale, -120 = digital silence). Streams: main (sound cards' digital audio),
-    music (OPL FM and the PC speaker), wavetable, cd, fdd, hdd, ym2151, midi (synths). Sound comes
+    music (OPL FM; the PC speaker before 86Box of 2026-11-30, in main since), wavetable, cd, fdd, hdd, ym2151, midi (synths). Sound comes
     in blocks of about 20 ms (CD 100 ms), so the newest few ms may not be in yet."""
     levels = vm().auto.audio_level(ms)
     if not levels:

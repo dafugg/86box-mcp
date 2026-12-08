@@ -10,7 +10,7 @@ RUN apt-get update \
       libqt6opengl6-dev libvulkan-dev libgl-dev \
       libsdl3-dev libpng-dev libfreetype-dev libopenal-dev librtmidi-dev libfluidsynth-dev \
       libsndfile1-dev libslirp-dev libserialport-dev libevdev-dev libxkbcommon-x11-dev \
-      libx11-dev libwayland-dev libzstd-dev libedit-dev \
+      libx11-dev libwayland-dev libzstd-dev libedit-dev libarchive-dev \
       qt6-qpa-plugins libxcb-cursor0 \
       mtools tini \
  && rm -rf /var/lib/apt/lists/*

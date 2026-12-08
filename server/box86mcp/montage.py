@@ -85,7 +85,7 @@ def frame_period(dirs) -> float:
     if not gaps:
         return 1000 / FPS
     # Frames land on whole ms: average over a run of typical gaps for the fractional period.
-    typical = statistics.median(gaps)
+    typical = statistics.median_low(gaps)      # one of the gaps, so near is never empty
     near = [g for g in gaps if abs(g - typical) <= 1]
     return sum(near) / len(near)
 
