@@ -95,6 +95,13 @@ Later automation additions, all upstream by `86BOX_MIN_COMMIT` (among them
 | `fdd load`, `cd load` folders/archives | Mount folders and archives directly as in-memory FAT12 disks (`fdd load`, reporting `left_out`) or virtual ISOs (`cd load`) |
 | PC-98 `text` & keys | Layout-aware typing with `key` (`type_text`, US on PC/AT and JIS on PC-98, from `bios_mode` -1); PC-98 text plane as Shift JIS (`mode: -1`, `charset: "shift_jis"`) and Japanese 106-key scancodes (`kana`, `ro`, `xfer`, `nfer`, `yen`, `kp_equals`, `kp_comma`) |
 
+Open ([#9628](https://github.com/86Box/86Box/pull/9628)): since 86Box's
+sound-source rework, a recording's frame stamps put the `main` stream's
+position one block (20 ms) short, on and off, once that stream has more than
+one source (a Sound Blaster and the PC speaker). The sound itself is intact;
+only its alignment with the frames is off. `test_sound.py` fails on that until
+it is merged.
+
 `86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool (`1ab208404`).
 Any later master works too; the build scripts only warn about an older one.
 The server checks for `ff` in `status` before sending `quit soft`, because an
