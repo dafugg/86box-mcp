@@ -95,19 +95,18 @@ Later automation additions, all upstream by `86BOX_MIN_COMMIT` (among them
 | `fdd load`, `cd load` folders/archives | Mount folders and archives directly as in-memory FAT12 disks (`fdd load`, reporting `left_out`) or virtual ISOs (`cd load`) |
 | PC-98 `text` & keys | Layout-aware typing with `key` (`type_text`, US on PC/AT and JIS on PC-98, from `bios_mode` -1); PC-98 text plane as Shift JIS (`mode: -1`, `charset: "shift_jis"`) and Japanese 106-key scancodes (`kana`, `ro`, `xfer`, `nfer`, `yen`, `kp_equals`, `kp_comma`) |
 
-Open ([#9628](https://github.com/86Box/86Box/pull/9628)): since 86Box's
-sound-source rework, a recording's frame stamps put the `main` stream's
-position one block (20 ms) short, on and off, once that stream has more than
-one source (a Sound Blaster and the PC speaker). The sound itself is intact;
-only its alignment with the frames is off. `test_sound.py` fails on that until
-it is merged.
+Merged on 2026-12-12:
 
-Open: `inttrace`, a trace of the guest's software interrupts for any vectors, with pointer
-captures (`interrupt_trace_*`), built on
-[#9755](https://github.com/86Box/86Box/pull/9755)'s INT 10h trace. The tools say so on an 86Box
-without it.
+| Pull request | What it adds |
+|---|---|
+| [#9628](https://github.com/86Box/86Box/pull/9628) | Recordings' frame stamps no longer put the `main` stream one block (20 ms) short when it has more than one source (a Sound Blaster and the PC speaker, since 86Box's sound-source rework) |
+| [#9760](https://github.com/86Box/86Box/pull/9760) | `inttrace`: a trace of the guest's software interrupts for any vectors, with pointer captures (`interrupt_trace_*`), built on [#9755](https://github.com/86Box/86Box/pull/9755)'s INT 10h trace. The tools say so on an 86Box without it |
 
-`86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool (`1ab208404`).
+Open: [#9755](https://github.com/86Box/86Box/pull/9755), now perhenden's fix on top of #9760: an
+`INT` run again from the same stack counts as the same call only after a fault (without one, the
+waiting call is given up and a new one recorded). No change to the commands or the records.
+
+`86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool: the merge of #9760 (`76e4c0a66`, 2026-12-12).
 Any later master works too; the build scripts only warn about an older one.
 The server checks for `ff` in `status` before sending `quit soft`, because an
 older 86Box takes any `quit ...` as a hard quit.
