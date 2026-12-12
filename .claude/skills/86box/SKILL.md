@@ -110,6 +110,8 @@ measure the host renderer.
 - `run_until_break`, `step_instructions(n)`.
 - `io_read`/`io_write` for device registers, `pci_scan`/`pci_config_read`/`pci_config_write`
   (these don't need the debugger on an 86Box with the socket's `ior`/`pcir` commands).
+- `interrupt_trace_start(["21"], capture=["ds:dx", "ds:si"])` then `interrupt_trace_read(failed_only=True)`
+  to see which files a DOS program opens and which calls fail; `["10"]` for the video BIOS.
 - `read_memory`/`write_memory` reach the whole 4 GB: `width=4` for MMIO registers, `view="smm"`
   for SMRAM, `view="cpu"` for what the CPU sees now, `view="linear"` through the page tables.
 

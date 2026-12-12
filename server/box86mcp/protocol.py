@@ -326,6 +326,34 @@ class Automation:
     def pciw(self, bus: int, dev: int, fn: int, reg: int, data: bytes, width: int = 1) -> bool:
         return self.call(f"pciw {bus} {dev} {fn} 0x{reg:x} {data.hex()} {int(width)}")["present"]
 
+    # Interrupt trace (inttrace) ----------------------------------------------------------------
+
+    def inttrace_on(self, vectors: list[int], captures: list[tuple[str, int]] = (), timeout_ms: int = 1000) -> dict:
+        """Trace the guest's INT n for these vectors; captures: (pointer like "ds:dx", bytes) pairs."""
+        cmd = "inttrace on " + " ".join(f"{v:x}" for v in vectors)
+        cmd += "".join(f" capture {ptr} {int(n)}" for ptr, n in captures) + f" timeout {int(timeout_ms)}"
+        try:
+            return self.call(cmd)
+        except AutomationError as e:
+            if "unknown command" in str(e):
+                raise AutomationError("this 86Box has no interrupt trace (the automation inttrace command)") from e
+            raise
+
+    def inttrace_off(self) -> dict:
+        return self.call("inttrace off")
+
+    def inttrace_clear(self) -> dict:
+        return self.call("inttrace clear")
+
+    def inttrace_read(self, start: int = 0, max_calls: int = 1024) -> dict:
+        """The raw reply, data as bytes; decode with inttrace.decode(data, recsize, captures)."""
+        r = self.call(f"inttrace read {int(start)} {int(max_calls)}")
+        r["data"] = bytes.fromhex(r["data"])
+        return r
+
+    def inttrace_counts(self) -> dict[int, list[int]]:
+        return {int(v, 16): c for v, c in self.call("inttrace counts")["counts"].items()}
+
     def regs(self) -> dict:
         r = self.call("regs")
         r.pop("ok", None)

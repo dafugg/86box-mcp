@@ -102,6 +102,11 @@ one source (a Sound Blaster and the PC speaker). The sound itself is intact;
 only its alignment with the frames is off. `test_sound.py` fails on that until
 it is merged.
 
+Open: `inttrace`, a trace of the guest's software interrupts for any vectors, with pointer
+captures (`interrupt_trace_*`), built on
+[#9755](https://github.com/86Box/86Box/pull/9755)'s INT 10h trace. The tools say so on an 86Box
+without it.
+
 `86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool (`1ab208404`).
 Any later master works too; the build scripts only warn about an older one.
 The server checks for `ff` in `status` before sending `quit soft`, because an

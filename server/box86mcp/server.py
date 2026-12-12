@@ -2701,6 +2701,120 @@ def pci_config_write(bus: int, device: int, function: int, offset: int, value: i
     return f"wrote {value:#x} to {bus:02x}:{device:02x}.{function} offset {offset:#04x}"
 
 
+# Interrupt trace -----------------------------------------------------------
+
+
+def _vector(v: str | int) -> int:
+    n = v if isinstance(v, int) else int(str(v).lower().removesuffix("h").removeprefix("0x"), 16)
+    if not 0 <= n <= 0xFF:
+        raise ValueError(f"bad interrupt vector {v!r}")
+    return n
+
+
+def _capture(spec: str) -> tuple[str, int]:
+    """"ds:dx" (64 bytes) or "ds:dx:32"."""
+    parts = spec.strip().lower().split(":")
+    if len(parts) not in (2, 3):
+        raise ValueError(f"capture {spec!r}: a pointer like \"ds:dx\", optionally with a length (\"ds:dx:32\")")
+    return f"{parts[0]}:{parts[1]}", int(parts[2]) if len(parts) == 3 else 64
+
+
+def _inttrace_fetch(v: VM) -> tuple[list, dict]:
+    """Every call traced since the last fetch for this VM, decoded, and the last reply."""
+    from . import inttrace as IT
+
+    calls, r = [], None
+    while True:
+        r = v.auto.inttrace_read(getattr(v, "inttrace_next", 0), 1024)
+        calls += IT.decode(r["data"], r["recsize"], r["captures"])
+        v.inttrace_next = r["start"] + r["count"]
+        v.inttrace_lost = getattr(v, "inttrace_lost", 0) + r["lost"]
+        if r["count"] < 1024:
+            return calls, r
+
+
+@tool()
+def interrupt_trace_start(vectors: list[str], capture: list[str] | None = None, timeout_ms: int = 1000) -> str:
+    """Trace the guest's software interrupts (INT n instructions) for these vectors, e.g. ["10", "21",
+    "33"] (hex): the registers at each call and returned, timed in emulated ms and CPU cycles.
+
+    capture: up to 4 pointers whose bytes are saved as each call starts, e.g. ["ds:dx"] for the file
+    names of INT 21h open (3Dh), create, delete and exec, ["ds:si"] for DOS 4+'s extended open (6Ch),
+    ["es:bp"] for INT 10h write string; "ds:dx:32" for 32 bytes (default 64, at most 128). A call
+    not back within timeout_ms of emulated time is given up on (while any call is waiting, 86Box
+    interprets instead of recompiling, which is slower and can shift timing a little). Replaces any
+    trace before. Not seen: hardware interrupts, INT3, and calls a handler chains with CALL FAR.
+    Needs an 86Box with the automation inttrace command and a 286 or later CPU.
+    """
+    v = vm()
+    vecs = [_vector(x) for x in vectors]
+    caps = [_capture(c) for c in capture or []]
+    if not vecs:
+        raise ValueError("give at least one vector")
+    r = v.auto.inttrace_on(vecs, caps, timeout_ms)
+    v.inttrace_next, v.inttrace_lost = 0, 0
+    names = ", ".join(f"{x:02X}h" for x in vecs)
+    caps_note = f", capturing {', '.join(f'{c} ({n} bytes)' for c, n in caps)}" if caps else ""
+    return f"tracing INT {names}{caps_note}; {_time_note(r)}"
+
+
+@tool()
+def interrupt_trace_read(max_calls: int = 50, vector: str | None = None, ah: int | None = None,
+                         failed_only: bool = False, save: str | None = None) -> str:
+    """The software interrupts traced since the last read (interrupt_trace_start), oldest first: each
+    call's vector, function (AH, named for INT 10h, 13h, 16h, 21h, 2Fh and 33h), registers in and
+    out, the bytes captured at its pointers, whether it set the carry flag, and how long it took.
+
+    vector / ah: show only those calls; failed_only: only calls that returned with CF set (DOS and
+    BIOS errors). Shows the first max_calls that match. save: also write every call read (not just
+    those shown) to this file as JSON lines, for analysis.
+    """
+    v = vm()
+    calls, r = _inttrace_fetch(v)
+    if save:
+        import dataclasses
+        import json
+
+        with open(Path(save).expanduser(), "a") as f:
+            for c in calls:
+                d = dataclasses.asdict(c)
+                d["captured"] = {k: b.hex() for k, b in c.captured.items()}
+                d["name"] = c.name()
+                f.write(json.dumps(d) + "\n")
+    shown = [c for c in calls
+             if (vector is None or c.vector == _vector(vector)) and (ah is None or c.ah == ah)
+             and (not failed_only or c.carry)]
+    head = (f"{len(calls)} calls read ({len(shown)} matching)" + (f", showing the first {max_calls}" if len(shown) > max_calls else "")
+            + f"; {r['pending']} waiting for their return" + (" (86Box is interpreting meanwhile)" if r["interpreting"] else "")
+            + (f", {r['gave_up']} given up so far" if r["gave_up"] else "")
+            + (f"; {v.inttrace_lost} calls LOST (read more often)" if v.inttrace_lost else "")
+            + ("" if r["on"] else "; the trace is off"))
+    return "\n".join([head] + [c.describe() for c in shown[:max_calls]])
+
+
+@tool()
+def interrupt_trace_counts() -> str:
+    """How many times each function (AH) of each traced vector was called since interrupt_trace_start,
+    most frequent first, with names."""
+    from . import inttrace as IT
+
+    lines = []
+    for vec, counts in sorted(vm().auto.inttrace_counts().items()):
+        total = sum(counts)
+        lines.append(f"INT {vec:02X}h: {total} calls")
+        for ah_, n in sorted(((a, n) for a, n in enumerate(counts) if n), key=lambda x: -x[1]):
+            # INT 33h numbers its functions by AX: AH=00h is all of the common ones.
+            name = "functions 00h-FFh by AX" if vec == 0x33 and ah_ == 0 else IT.function_name(vec, ah_)
+            lines.append(f"  AH={ah_:02X}h {n:>7}  {name}")
+    return "\n".join(lines) or "nothing traced"
+
+
+@tool()
+def interrupt_trace_stop() -> str:
+    """Stop tracing software interrupts; what was traced can still be read."""
+    return f"stopped tracing; {_time_note(vm().auto.inttrace_off())}"
+
+
 _LOOPBACK = ("127.0.0.1", "localhost", "::1", "[::1]")
 
 

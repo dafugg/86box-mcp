@@ -5,7 +5,7 @@ FROM fedora:42
 
 RUN dnf -y install --setopt=install_weak_deps=False \
       mingw64-gcc mingw64-gcc-c++ mingw64-qt6-qtbase mingw64-qt6-qttools mingw64-SDL3 \
-      mingw64-libpng mingw64-freetype mingw64-openal-soft mingw64-glib2 mingw64-zstd mingw64-zlib \
+      mingw64-libpng mingw64-freetype mingw64-openal-soft mingw64-glib2 mingw64-zstd mingw64-zlib mingw64-libarchive \
       qt6-qtbase-devel qt6-qttools-devel qt6-linguist \
       cmake ninja-build meson git pkgconf-pkg-config wget xz python3 \
  && dnf clean all
