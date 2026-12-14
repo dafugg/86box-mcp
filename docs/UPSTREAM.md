@@ -102,9 +102,10 @@ Merged on 2026-12-12:
 | [#9628](https://github.com/86Box/86Box/pull/9628) | Recordings' frame stamps no longer put the `main` stream one block (20 ms) short when it has more than one source (a Sound Blaster and the PC speaker, since 86Box's sound-source rework) |
 | [#9760](https://github.com/86Box/86Box/pull/9760) | `inttrace`: a trace of the guest's software interrupts for any vectors, with pointer captures (`interrupt_trace_*`), built on [#9755](https://github.com/86Box/86Box/pull/9755)'s INT 10h trace. The tools say so on an 86Box without it |
 
-Open: [#9755](https://github.com/86Box/86Box/pull/9755), now perhenden's fix on top of #9760: an
-`INT` run again from the same stack counts as the same call only after a fault (without one, the
-waiting call is given up and a new one recorded). No change to the commands or the records.
+Merged on 2026-12-13: [#9755](https://github.com/86Box/86Box/pull/9755), perhenden's fix on top
+of #9760: an `INT` run again from the same stack counts as the same call only after a fault
+(without one, the waiting call is given up and a new one recorded). No change to the commands or
+the records, so `86BOX_MIN_COMMIT` doesn't need it.
 
 `86BOX_MIN_COMMIT` is the minimum 86Box for every MCP tool: the merge of #9760 (`76e4c0a66`, 2026-12-12).
 Any later master works too; the build scripts only warn about an older one.
